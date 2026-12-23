@@ -1,0 +1,753 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model AiDocumentChunk {
+  id             String   @id @db.Uuid
+  organizationId String   @map("organization_id")
+  documentId     String   @map("document_id")
+  versionId      String   @map("version_id")
+  chunkId        String   @map("chunk_id")
+  pageNumber     Int      @default(0) @map("page_number")
+  text           String
+  blockIds       Json     @default("[]") @map("block_ids")
+  metadata       Json     @default("{}")
+  embedding      Unsupported("extensions.vector(384)")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([documentId, versionId, chunkId])
+  @@index([organizationId])
+  @@index([documentId, versionId])
+  @@map("ai_document_chunks")
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+  MANAGER
+}
+
+enum OrganizationUnitType {
+  COMPANY
+  DEPARTMENT
+  TEAM
+  GROUP
+}
+
+enum DocumentClassification {
+  GENERAL
+  INTERNAL
+  CONFIDENTIAL
+  RESTRICTED
+}
+
+enum DocumentStatus {
+  DRAFT
+  SUBMITTED
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+  EXPIRED
+  DELETED
+}
+
+enum DocumentProcessingStatus {
+  PENDING
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum DocumentAccessSubjectType {
+  ORGANIZATION
+  UNIT
+  ROLE
+  USER
+}
+
+enum DocumentAccessAction {
+  QUERY
+  VIEW
+  DOWNLOAD
+  MANAGE_ACCESS
+}
+
+enum DocumentAccessEffect {
+  ALLOW
+  DENY
+}
+
+enum DocumentAccessScope {
+  UNIT_ONLY
+  UNIT_AND_DESCENDANTS
+}
+
+enum DocumentAccessEventType {
+  CREATED
+  UPDATED
+  REVOKED
+  EXPIRED
+  TEMPORARY_GRANTED
+  TEMPORARY_EXTENDED
+}
+
+enum Permission {
+  INVITE_MEMBER
+  REMOVE_MEMBER
+  UPDATE_MEMBER
+  ASSIGN_ROLE
+  MOVE_MEMBER
+
+  CREATE_UNIT
+  UPDATE_UNIT
+  DELETE_UNIT
+  MOVE_UNIT
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+enum ApiRequestOutcome {
+  SUCCESS
+  CLIENT_ERROR
+  SERVER_ERROR
+  RATE_LIMITED
+  REJECTED
+}
+
+enum AuthEventType {
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  REGISTRATION_SUCCESS
+  REGISTRATION_FAILED
+  JWT_INVALID
+  JWT_EXPIRED
+  ACCOUNT_INACTIVE
+  UNAUTHORIZED
+  FORBIDDEN
+  PERMISSION_DENIED
+  RATE_LIMIT_REJECTED
+  DEPENDENCY_FAILURE
+}
+
+enum CacheOutcome {
+  HIT
+  MISS
+  BYPASS
+  ERROR
+}
+
+enum JobOutcome {
+  SUCCESS
+  FAILURE
+  RETRY
+}
+
+enum BenchmarkStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model Organization {
+  id          String  @id @default(cuid())
+  name        String
+  description String?
+
+  revision Int @default(1)
+
+  units                OrganizationUnit[]
+  permissionGrants     PermissionGrant[]
+  documents            Document[]
+  documentAccessAudits DocumentAccessAudit[]
+  queryHistories       QueryHistory[]
+  defaultAccessPolicies OrganizationDefaultAccessPolicy[]
+  defaultAccessSubjectPolicies OrganizationDefaultAccessPolicy[] @relation("DefaultAccessSubjectOrganization")
+
+  createdAt                     DateTime               @default(now())
+  updatedAt                     DateTime               @updatedAt
+  invitations                   Invitation[]
+  documentAccessPolicies        DocumentAccessPolicy[] @relation("DocumentAccessPolicyOrganization")
+  documentAccessSubjectPolicies DocumentAccessPolicy[] @relation("DocumentAccessSubjectOrganization")
+}
+
+model OrganizationUnit {
+  id             String               @id @default(cuid())
+  name           String
+  type           OrganizationUnitType
+  organizationId String
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  parentId               String?
+  parent                 OrganizationUnit?      @relation("OrganizationHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children               OrganizationUnit[]     @relation("OrganizationHierarchy")
+  documentAccessPolicies DocumentAccessPolicy[] @relation("DocumentAccessSubjectUnit")
+  defaultAccessSubjectPolicies OrganizationDefaultAccessPolicy[] @relation("DefaultAccessSubjectUnit")
+
+  allocatedCapacity Int?
+
+  users            User[]
+  permissionGrants PermissionGrant[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  invitations Invitation[]
+
+  @@index([organizationId])
+  @@index([parentId])
+}
+
+model User {
+  id String @id @default(cuid())
+
+  fullName     String
+  email        String @unique @db.Citext
+  passwordHash String
+
+  role Role?
+
+  isActive   Boolean @default(true)
+  isVerified Boolean @default(false)
+
+  unitId String?
+  unit   OrganizationUnit? @relation(fields: [unitId], references: [id], onDelete: Restrict)
+
+  receivedPermissionGrants      PermissionGrant[]      @relation("ReceivedPermissionGrants")
+  givenPermissionGrants         PermissionGrant[]      @relation("GivenPermissionGrants")
+  uploadedDocuments             Document[]             @relation("UploadedDocuments")
+  deletedDocuments              Document[]             @relation("DeletedDocuments")
+  createdDocumentVersions       DocumentVersion[]      @relation("CreatedDocumentVersions")
+  documentAccessPolicies        DocumentAccessPolicy[] @relation("DocumentAccessSubjectUser")
+  grantedDocumentAccessPolicies DocumentAccessPolicy[] @relation("GrantedDocumentAccessPolicies")
+  revokedDocumentAccessPolicies DocumentAccessPolicy[] @relation("RevokedDocumentAccessPolicies")
+  grantedDefaultAccessPolicies  OrganizationDefaultAccessPolicy[] @relation("GrantedDefaultAccessPolicies")
+  revokedDefaultAccessPolicies  OrganizationDefaultAccessPolicy[] @relation("RevokedDefaultAccessPolicies")
+  defaultAccessSubjectPolicies  OrganizationDefaultAccessPolicy[] @relation("DefaultAccessSubjectUser")
+
+  sentInvitations            Invitation[]          @relation("SentInvitations")
+  documentAccessAuditActions DocumentAccessAudit[] @relation("DocumentAccessAuditActor")
+  queryHistories             QueryHistory[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@index([unitId])
+}
+
+model PermissionGrant {
+  id String @id @default(cuid())
+
+  permission Permission
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation("ReceivedPermissionGrants", fields: [userId], references: [id], onDelete: Cascade)
+
+  scopeUnitId String
+  scopeUnit   OrganizationUnit @relation(fields: [scopeUnitId], references: [id], onDelete: Cascade)
+
+  grantedById String
+  grantedBy   User   @relation("GivenPermissionGrants", fields: [grantedById], references: [id], onDelete: Restrict)
+
+  canDelegate Boolean   @default(false)
+  isActive    Boolean   @default(true)
+  revokedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([scopeUnitId])
+  @@index([grantedById])
+}
+
+model Invitation {
+  id String @id @default(cuid())
+
+  email String
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  unitId String
+  unit   OrganizationUnit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  role Role @default(MEMBER)
+
+  invitedById String
+  invitedBy   User   @relation("SentInvitations", fields: [invitedById], references: [id], onDelete: Restrict)
+
+  token String @unique
+
+  status    InvitationStatus @default(PENDING)
+  expiresAt DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@index([organizationId])
+  @@index([unitId])
+  @@index([invitedById])
+  @@index([status])
+}
+
+model Document {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  title          String
+  description    String?
+  classification DocumentClassification
+  status         DocumentStatus         @default(DRAFT)
+
+  currentVersionId String?          @unique
+  currentVersion   DocumentVersion? @relation("CurrentDocumentVersion", fields: [currentVersionId], references: [id], onDelete: Restrict)
+
+  uploadedById String
+  uploadedBy   User   @relation("UploadedDocuments", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  draftExpiresAt DateTime?
+  submittedAt    DateTime?
+
+  isDeleted   Boolean   @default(false)
+  deletedAt   DateTime?
+  deletedById String?
+  deletedBy   User?     @relation("DeletedDocuments", fields: [deletedById], references: [id], onDelete: Restrict)
+
+  versions     DocumentVersion[]     @relation("DocumentVersions")
+  accessAudits DocumentAccessAudit[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accessPolicies DocumentAccessPolicy[]
+
+  @@index([organizationId])
+  @@index([uploadedById])
+  @@index([status])
+  @@index([classification])
+  @@index([isDeleted])
+  @@index([draftExpiresAt])
+}
+
+model DocumentVersion {
+  id String @id @default(cuid())
+
+  documentId String
+  document   Document @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+
+  versionNumber Int
+
+  storageBucket String
+  storageKey    String
+
+  originalFileName String
+  mimeType         String
+  fileSize         BigInt
+  checksum         String
+
+  processingStatus DocumentProcessingStatus @default(PENDING)
+  processingError  String?
+
+  createdById String
+  createdBy   User   @relation("CreatedDocumentVersions", fields: [createdById], references: [id], onDelete: Restrict)
+
+  currentForDocument Document? @relation("CurrentDocumentVersion")
+
+  createdAt DateTime @default(now())
+
+  @@unique([documentId, versionNumber])
+  @@unique([storageBucket, storageKey])
+  @@index([documentId])
+  @@index([createdById])
+  @@index([processingStatus])
+  @@index([checksum])
+}
+
+model DocumentAccessPolicy {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation("DocumentAccessPolicyOrganization", fields: [organizationId], references: [id], onDelete: Cascade)
+
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  subjectType DocumentAccessSubjectType
+
+  subjectOrganizationId String?
+  subjectOrganization   Organization? @relation("DocumentAccessSubjectOrganization", fields: [subjectOrganizationId], references: [id], onDelete: Cascade)
+
+  subjectUnitId String?
+  subjectUnit   OrganizationUnit? @relation("DocumentAccessSubjectUnit", fields: [subjectUnitId], references: [id], onDelete: Cascade)
+
+  subjectRole Role?
+
+  subjectUserId String?
+  subjectUser   User?   @relation("DocumentAccessSubjectUser", fields: [subjectUserId], references: [id], onDelete: Cascade)
+
+  action DocumentAccessAction
+  effect DocumentAccessEffect @default(ALLOW)
+  scope  DocumentAccessScope?
+
+  validFrom  DateTime  @default(now())
+  validUntil DateTime?
+
+  grantedById String
+  grantedBy   User   @relation("GrantedDocumentAccessPolicies", fields: [grantedById], references: [id], onDelete: Restrict)
+
+  auditRecords DocumentAccessAudit[]
+
+  isActive    Boolean   @default(true)
+  revokedAt   DateTime?
+  revokedById String?
+  revokedBy   User?     @relation("RevokedDocumentAccessPolicies", fields: [revokedById], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([documentId])
+  @@index([subjectType])
+  @@index([subjectOrganizationId])
+  @@index([subjectUnitId])
+  @@index([subjectRole])
+  @@index([subjectUserId])
+  @@index([action])
+  @@index([isActive])
+  @@index([validUntil])
+}
+
+model DocumentAccessAudit {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  policyId String?
+  policy   DocumentAccessPolicy? @relation(fields: [policyId], references: [id], onDelete: SetNull)
+
+  actorId String
+  actor   User   @relation("DocumentAccessAuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  subjectType DocumentAccessSubjectType
+
+  subjectOrganizationId String?
+  subjectUnitId         String?
+  subjectRole           Role?
+  subjectUserId         String?
+
+  eventType DocumentAccessEventType
+
+  previousState Json?
+  newState      Json?
+
+  reason String?
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([documentId])
+  @@index([policyId])
+  @@index([actorId])
+  @@index([subjectType])
+  @@index([eventType])
+  @@index([createdAt])
+}
+
+model OrganizationDefaultAccessPolicy {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  subjectType DocumentAccessSubjectType
+
+  subjectOrganizationId String?
+  subjectOrganization   Organization? @relation("DefaultAccessSubjectOrganization", fields: [subjectOrganizationId], references: [id], onDelete: Cascade)
+
+  subjectUnitId String?
+  subjectUnit   OrganizationUnit? @relation("DefaultAccessSubjectUnit", fields: [subjectUnitId], references: [id], onDelete: Cascade)
+
+  subjectRole Role?
+
+  subjectUserId String?
+  subjectUser   User? @relation("DefaultAccessSubjectUser", fields: [subjectUserId], references: [id], onDelete: Cascade)
+
+  action DocumentAccessAction
+  effect DocumentAccessEffect @default(ALLOW)
+  scope  DocumentAccessScope?
+
+  validFrom  DateTime  @default(now())
+  validUntil DateTime?
+
+  grantedById String
+  grantedBy   User   @relation("GrantedDefaultAccessPolicies", fields: [grantedById], references: [id], onDelete: Restrict)
+
+  isActive    Boolean   @default(true)
+  revokedAt   DateTime?
+  revokedById String?
+  revokedBy   User?     @relation("RevokedDefaultAccessPolicies", fields: [revokedById], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([organizationId])
+  @@index([subjectType])
+  @@index([subjectOrganizationId])
+  @@index([subjectUnitId])
+  @@index([subjectRole])
+  @@index([subjectUserId])
+  @@index([action])
+  @@index([isActive])
+  @@index([validUntil])
+}
+
+model QueryHistory {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  query  String
+  answer String?
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([createdAt])
+  @@index([organizationId, userId, createdAt])
+}
+
+model ApiRequestMetric {
+  id String @id @default(cuid())
+
+  timestamp DateTime @default(now())
+  requestId String @db.VarChar(64)
+
+  method String
+  route String
+  statusCode Int
+  durationMs Int
+
+  outcome ApiRequestOutcome
+  rawCacheOutcome CacheOutcome?
+  authorizedCacheOutcome CacheOutcome?
+
+  authenticated Boolean @default(false)
+  userId String?
+  organizationId String?
+
+  responseSizeBytes Int?
+
+  environment String?
+  benchmarkRunId String?
+
+  @@index([timestamp])
+  @@index([route])
+  @@index([statusCode])
+  @@index([outcome])
+  @@index([userId])
+  @@index([organizationId])
+  @@index([benchmarkRunId])
+  @@index([rawCacheOutcome])
+  @@index([authorizedCacheOutcome])
+}
+
+model AuthSecurityEvent {
+  id String @id @default(cuid())
+
+  timestamp DateTime @default(now())
+  eventType AuthEventType
+
+  outcome String
+  reasonCode String?
+
+  userId String?
+  organizationId String?
+
+  ipHash String?
+  emailHash String?
+
+  metadata Json?
+
+  @@index([timestamp])
+  @@index([eventType])
+  @@index([userId])
+  @@index([organizationId])
+  @@index([ipHash])
+  @@index([emailHash])
+}
+
+model QueryPerformanceMetric {
+  id String @id @default(cuid())
+
+  timestamp DateTime @default(now())
+  requestId String @db.VarChar(64)
+
+  organizationId String
+  userId String?
+
+  totalDurationMs Int
+
+  rawCacheOutcome CacheOutcome
+  rawCacheLookupMs Int?
+
+  authorizedCacheOutcome CacheOutcome
+  authorizedCacheLookupMs Int?
+  authorizedCacheValidationMs Int?
+
+  aiRetrievalMs Int?
+  authorizationMs Int?
+  rerankingMs Int?
+  evidenceEvaluationMs Int?
+  contextPreparationMs Int?
+  llmGenerationMs Int?
+  citationValidationMs Int?
+  outputGuardrailMs Int?
+  historyPersistenceMs Int?
+
+  usedLLM Boolean @default(false)
+  insufficientEvidenceFallback Boolean @default(false)
+
+  finalOutcome String
+  errorCategory String?
+
+  @@index([timestamp])
+  @@index([requestId])
+  @@index([organizationId])
+  @@index([userId])
+  @@index([rawCacheOutcome])
+  @@index([authorizedCacheOutcome])
+}
+
+model RateLimitMetric {
+  id String @id @default(cuid())
+
+  timestamp DateTime @default(now())
+
+  route String
+  category String
+
+  outcome String
+  limitConfig Json?
+
+  rejectionReason String?
+  statusCode Int?
+
+  redisAvailable Boolean
+  redisError String?
+
+  userId String?
+  organizationId String?
+
+  @@index([timestamp])
+  @@index([route])
+  @@index([category])
+  @@index([outcome])
+  @@index([userId])
+  @@index([organizationId])
+}
+
+model BackgroundJobMetric {
+  id String @id @default(cuid())
+
+  timestamp DateTime @default(now())
+  jobId String @db.VarChar(64)
+
+  jobType String
+  correlationId String?
+
+  enqueueTimestamp DateTime
+  enqueueOutcome String
+
+  queueWaitMs Int?
+  processingStartTimestamp DateTime?
+  processingEndTimestamp DateTime?
+  totalProcessingMs Int?
+
+  attempt Int @default(1)
+  outcome JobOutcome
+  failureCategory String?
+
+  organizationId String?
+
+  @@index([timestamp])
+  @@index([jobId])
+  @@index([jobType])
+  @@index([outcome])
+  @@index([organizationId])
+  @@index([correlationId])
+}
+
+model DependencyMetric {
+  id String @id @default(cuid())
+
+  timestamp DateTime @default(now())
+
+  dependency String
+  operation String
+
+  durationMs Int
+  outcome String
+  errorCategory String?
+
+  requestId String?
+  correlationId String?
+
+  @@index([timestamp])
+  @@index([dependency])
+  @@index([operation])
+  @@index([outcome])
+  @@index([requestId])
+  @@index([correlationId])
+}
+
+model BenchmarkRun {
+  id String @id @default(cuid())
+
+  runId String @unique
+  status BenchmarkStatus @default(RUNNING)
+
+  config Json
+
+  startTime DateTime @default(now())
+  endTime DateTime?
+
+  requestCount Int @default(0)
+  errorCount Int @default(0)
+
+  summary Json?
+
+  @@index([runId])
+  @@index([status])
+  @@index([startTime])
+}

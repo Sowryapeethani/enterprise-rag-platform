@@ -1,0 +1,1 @@
+export { documentRoutes as DocumentRoutes } from "./DocumentRoutes";
