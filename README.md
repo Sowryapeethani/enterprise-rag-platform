@@ -151,14 +151,14 @@ Every query request passes through a fixed pipeline (full detail in `docs/DEVELO
 | Chunking | Custom service | Page-aware, character-based chunks with overlap |
 | Embeddings | Sentence Transformers (`all-MiniLM-L6-v2`) | Normalized vectors generated in batches |
 | Vector database | Supabase PostgreSQL + pgvector | Organization-filtered similarity search |
-| LLM | Amazon Bedrock Converse API (`amazon.nova-pro-v1:0`) | Grounded answer generation from retrieved context |
+| LLM | Amazon Bedrock Converse API (default `amazon.nova-pro-v1:0`) or Google Gemini, selected with `LLM_PROVIDER` | Grounded answer generation from retrieved context |
 
 ---
 
 ## Project Structure
 
 ~~~text
-RAG/
+enterprise-rag-platform/
 ├── frontend/     React user interface
 ├── backend/      Express API, authorization, orchestration
 ├── ai-service/   FastAPI document processing and vector search
@@ -184,6 +184,44 @@ optional; see the component guides for exact settings and Windows setup.
 Start each service in its own terminal after completing its setup guide. The
 frontend development server, Express API, and FastAPI service have separate
 configuration and dependencies.
+
+### Quick start (local)
+
+Prerequisites: Node.js 22+, Python 3.11+, a Supabase project (PostgreSQL with
+pgvector), an S3 bucket, and either Amazon Bedrock access or a Gemini API key.
+Redis is optional (`REDIS_ENABLED=false`).
+
+1. Copy each `.env.example` to `.env` in `backend/`, `ai-service/` and
+   `frontend/`, then fill in the values.
+   - `backend/.env`: `DATABASE_URL` (Supabase transaction pooler, port 6543,
+     with `?pgbouncer=true`), `DIRECT_URL` (session pooler, port 5432),
+     `JWT_SECRET`, the `AWS_*` S3 settings, `AI_SERVICE_URL`, and the LLM
+     settings below.
+   - `ai-service/.env`: `PGVECTOR_DATABASE_URL` (the session pooler string).
+   - LLM: set `LLM_PROVIDER=bedrock` with `LLM_MODEL_ID`, or
+     `LLM_PROVIDER=gemini` with `GEMINI_API_KEY` and optionally `GEMINI_MODEL`.
+2. Install dependencies and apply migrations:
+
+   ~~~powershell
+   cd backend;    npm install; npx prisma generate; npx prisma migrate deploy
+   cd ../frontend; npm install
+   cd ../ai-service; python -m venv .venv; .\.venv\Scripts\pip install -r requirements.txt
+   ~~~
+
+3. Run each service in its own terminal:
+
+   ~~~powershell
+   cd ai-service; .\.venv\Scripts\python -m uvicorn app.main:app --port 8000
+   cd backend;    npm run dev
+   cd frontend;   npm run dev
+   ~~~
+
+4. Check `http://localhost:5000/api/v1/health` (database, Redis, AI service),
+   then open `http://localhost:5173`, register, create an organization, upload
+   a document, publish it, and ask a question once it is `READY`.
+
+Ask specific questions: when no retrieved chunk is relevant enough, the
+platform answers that it lacks sufficient information instead of guessing.
 
 ### `frontend/` — React user interface
 
